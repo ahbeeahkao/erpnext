@@ -78,12 +78,6 @@ doctype_js = {
 	"Event": "public/js/event.js",
 	"Newsletter": "public/js/newsletter.js",
 	"Contact": "public/js/contact.js",
-	"Project": [
-		"public/js/project_overview.js",
-		"public/js/project_overview_progress.js",
-		"public/js/project_overview_attention.js",
-		"public/js/project_overview_breakdown.js",
-	],
 }
 doctype_list_js = {
 	"Code List": [
@@ -387,7 +381,6 @@ has_website_permission = {
 	"Delivery Note": "erpnext.controllers.website_list_for_contact.has_website_permission",
 	"Issue": "erpnext.support.doctype.issue.issue.has_website_permission",
 	"Timesheet": "erpnext.controllers.website_list_for_contact.has_website_permission",
-	"Project": "erpnext.controllers.website_list_for_contact.has_website_permission",
 }
 
 

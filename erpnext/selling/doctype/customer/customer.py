@@ -118,6 +118,10 @@ class Customer(TransactionBase):
 		"""Load address and contacts in `__onload`"""
 		load_address_and_contact(self)
 		self.load_dashboard_info()
+		self.set_onload(
+			"defer_overview",
+			not frappe.get_single_value("Selling Settings", "load_customer_overview"),
+		)
 
 	def load_dashboard_info(self):
 		info = get_dashboard_info(self.doctype, self.name, self.loyalty_program)
@@ -885,6 +889,8 @@ def get_customer_outstanding(customer, company, ignore_outstanding_sales_order=F
 		.on((returned_items.name == SalesInvoiceItem.dn_detail) & (SalesInvoice.is_return == 1))
 		.select(billed_dn_detail.as_("dn_detail"), Sum(SalesInvoiceItem.stock_qty).as_("billed_qty"))
 		.where(SalesInvoiceItem.docstatus == 1)
+		.where(SalesInvoice.customer == customer)
+		.where(SalesInvoice.company == company)
 		.where((SalesInvoice.is_return == 0) | (SalesInvoice.update_billed_amount_in_delivery_note == 1))
 		.groupby(billed_dn_detail)
 	)

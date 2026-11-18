@@ -9,7 +9,7 @@ from frappe.model.document import Document
 from frappe.query_builder.functions import IfNull
 from frappe.utils import add_days, flt, get_link_to_form, getdate, parse_json
 
-from erpnext.manufacturing.doctype.bom.bom import validate_bom_no
+from erpnext.manufacturing.doctype.bom.bom import validate_production_bom
 from erpnext.manufacturing.doctype.sales_forecast.sales_forecast import update_sales_forecast_status
 from erpnext.manufacturing.scheduling.plan_adapter import get_days_needed
 from erpnext.stock.get_item_details import get_conversion_factor
@@ -56,11 +56,9 @@ class MasterProductionSchedule(Document):
 
 		item_wise_data = self.get_item_wise_mps_data(actual_demand_data)
 
-		if not item_wise_data:
-			return []
-
-		self.update_item_details(item_wise_data)
-		self.add_mps_data(item_wise_data)
+		if item_wise_data:
+			self.update_item_details(item_wise_data)
+			self.add_mps_data(item_wise_data)
 
 		if not self.is_new():
 			self.save()
@@ -76,7 +74,7 @@ class MasterProductionSchedule(Document):
 			get_conversion_factor(item_code, uom, throw_if_missing=True)
 
 		for item_code, bom_no in {(row.item_code, row.bom_no) for row in self.items if row.bom_no}:
-			validate_bom_no(item_code, bom_no)
+			validate_production_bom(item_code, bom_no)
 
 	def validate_sales_forecast_not_used(self):
 		if not self.sales_forecast:
@@ -302,6 +300,7 @@ class MasterProductionSchedule(Document):
 				(doctype.docstatus == 1)
 				& (parent.company == self.company)
 				& parent.status.notin(["Closed", "Completed"])
+				& (doctype.closed == 0)
 				& (pending_qty > 0)
 			)
 			.orderby(doctype.delivery_date)
@@ -349,6 +348,7 @@ class MasterProductionSchedule(Document):
 				(parent.docstatus == 1)
 				& (parent.company == self.company)
 				& parent.status.notin(["Closed", "Completed"])
+				& (so_item.closed == 0)
 			)
 			.orderby(doctype.sales_order_item)
 			.orderby(doctype.delivery_date)
@@ -504,6 +504,7 @@ class MasterProductionSchedule(Document):
 				doctype.status,
 				doctype.grand_total,
 			)
+			.distinct()
 			.where((doctype.docstatus == 1) & (doctype.status.notin(["Closed", "Completed"])))
 			.orderby(doctype.delivery_date)
 		)

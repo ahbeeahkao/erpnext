@@ -21,6 +21,7 @@ from erpnext.stock.doctype.serial_and_batch_bundle.test_serial_and_batch_bundle 
 from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from erpnext.stock.get_item_details import get_item_details
 from erpnext.stock.serial_batch_bundle import SerialBatchCreation
+from erpnext.tests.permission_test_utils import as_user, make_fenced_user
 from erpnext.tests.utils import ERPNextTestSuite
 
 
@@ -407,6 +408,35 @@ class TestBatch(ERPNextTestSuite):
 		delivery_note = self.make_delivery_note_with_bundle(receipt, batch_no, 2)
 		self.assertRaises(frappe.ValidationError, delivery_note.insert)
 
+	@ERPNextTestSuite.change_settings("Stock Settings", {"use_serial_batch_fields": 1})
+	def test_invoice_of_delivery_note_with_batch_expired_after_delivery_is_submitted(self):
+		from erpnext.stock.doctype.delivery_note.mapper import make_sales_invoice
+
+		receipt = self.test_purchase_receipt(10)
+		batch_no = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
+		delivery_note = frappe.get_doc(
+			doctype="Delivery Note",
+			customer="_Test Customer",
+			company=receipt.company,
+			items=[
+				dict(
+					item_code=receipt.items[0].item_code,
+					qty=3,
+					rate=10,
+					warehouse=receipt.items[0].warehouse,
+					batch_no=batch_no,
+					use_serial_batch_fields=1,
+				)
+			],
+		).insert()
+		delivery_note.submit()
+		frappe.db.set_value("Batch", batch_no, "expiry_date", add_to_date(getdate(), days=-1))
+
+		sales_invoice = make_sales_invoice(delivery_note.name)
+		sales_invoice.insert()
+		sales_invoice.submit()
+		self.assertEqual(sales_invoice.items[0].batch_no, batch_no)
+
 	def test_disabled_batch_cannot_be_issued(self):
 		receipt = self.test_purchase_receipt(10)
 		batch_no = get_batch_from_bundle(receipt.items[0].serial_and_batch_bundle)
@@ -467,6 +497,30 @@ class TestBatch(ERPNextTestSuite):
 			get_batch_qty(**kwargs)
 		finally:
 			frappe.set_user("Administrator")
+
+	def test_batch_qty_respects_warehouse_user_permissions(self):
+		item = make_item(properties={"has_batch_no": 1, "create_new_batch": 1})
+		batch = frappe.get_doc(doctype="Batch", item=item.name).insert()
+		make_stock_entry(item_code=item.name, batch_no=batch.name, qty=3, target="Stores - _TC", rate=100)
+		make_stock_entry(
+			item_code=item.name, batch_no=batch.name, qty=7, target="Finished Goods - _TC", rate=100
+		)
+		user = make_fenced_user(
+			f"batch-warehouse-{frappe.generate_hash(length=8)}@example.com",
+			["Stock User"],
+			[("Warehouse", "Stores - _TC")],
+		)
+
+		with as_user(user):
+			with self.assertRaises(frappe.PermissionError):
+				get_batch_qty(batch_no=batch.name, warehouse="Finished Goods - _TC")
+			self.assertEqual(get_batch_qty(batch_no=batch.name, warehouse="Stores - _TC"), 3)
+			self.assertEqual(
+				[(row.batch_no, row.warehouse, row.qty) for row in get_batch_qty(item_code=item.name)],
+				[(batch.name, "Stores - _TC", 3)],
+			)
+			batch.recalculate_batch_qty()
+			self.assertEqual(batch.reload().batch_qty, 10)
 
 	def test_batch_negative_stock_error(self):
 		"""Test automatic batch selection for outgoing items"""
@@ -1022,6 +1076,47 @@ class TestBatch(ERPNextTestSuite):
 			item_code=item_code, warehouse="_Test Warehouse - _TC", consider_negative_batches=1
 		)
 		self.assertEqual([(d.batch_no, d.qty) for d in batches], [(batch_no, 5)])
+
+	@ERPNextTestSuite.change_settings("Stock Settings", {"use_serial_batch_fields": 0})
+	def test_pos_reservation_of_expired_batch_is_skipped(self):
+		from erpnext.accounts.doctype.pos_closing_entry.test_pos_closing_entry import (
+			init_user_and_profile,
+		)
+		from erpnext.accounts.doctype.pos_invoice.test_pos_invoice import create_pos_invoice
+		from erpnext.accounts.doctype.pos_opening_entry.test_pos_opening_entry import create_opening_entry
+		from erpnext.stock.doctype.stock_reconciliation.test_stock_reconciliation import (
+			create_batch_item_with_batch,
+		)
+
+		frappe.db.set_single_value("POS Settings", "invoice_type", "POS Invoice")
+		item_code = "_Test POS Expired Batch Item"
+		batch_no = create_batch_item_with_batch(item_code, "TestBatch-POS-Expired 01")
+		make_stock_entry(
+			target="_Test Warehouse - _TC",
+			item_code=item_code,
+			qty=5,
+			basic_rate=100,
+			batch_no=batch_no,
+			use_serial_batch_fields=1,
+		)
+
+		session_user = frappe.session.user
+		test_user, pos_profile = init_user_and_profile()
+		create_opening_entry(pos_profile, test_user.name)
+		pos_inv = create_pos_invoice(
+			item=item_code, rate=300, qty=2, warehouse="_Test Warehouse - _TC", do_not_save=1
+		)
+		pos_inv.append("payments", {"mode_of_payment": "Cash", "amount": 600})
+		pos_inv.items[0].batch_no = batch_no
+		pos_inv.submit()
+		frappe.set_user(session_user)
+
+		frappe.db.set_value("Batch", batch_no, "expiry_date", add_to_date(getdate(), days=-1))
+
+		batches = get_batch_qty(
+			item_code=item_code, warehouse="_Test Warehouse - _TC", consider_negative_batches=1
+		)
+		self.assertEqual(batches, [])
 
 
 def create_batch(item_code, rate, create_item_price_for_batch):
