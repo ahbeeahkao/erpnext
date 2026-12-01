@@ -82,6 +82,7 @@ frappe.ui.form.on("Journal Entry", {
 
 		return frappe.call({
 			method: "erpnext.accounts.doctype.journal_entry.journal_entry.get_default_bank_cash_account",
+			type: "GET",
 			args: {
 				account_type: frm.doc.voucher_type == "Bank Entry" ? "Bank" : "Cash",
 				company: frm.doc.company,
@@ -96,6 +97,7 @@ frappe.ui.form.on("Journal Entry", {
 
 	posting_date(frm) {
 		if (!frm.doc.multi_currency || !frm.doc.posting_date) return;
+		if (frm.doc.voucher_type === "Exchange Gain Or Loss") return;
 
 		(frm.doc.accounts || []).forEach((row) =>
 			erpnext.journal_entry.set_exchange_rate(frm, row.doctype, row.name)
@@ -250,6 +252,11 @@ Object.assign(erpnext.journal_entry, {
 			);
 		}
 
+		if ((frm.doc.accounts || []).some((row) => ["Receivable", "Payable"].includes(row.account_type))) {
+			erpnext.accounts.show_payment_ledger(frm);
+			erpnext.accounts.ledger_preview.show_payment_ledger_preview(frm);
+		}
+
 		if (frm.doc.docstatus == 1 && !frm.doc.reversal_of) {
 			frm.add_custom_button(
 				__("Reverse Journal Entry"),
@@ -309,6 +316,7 @@ Object.assign(erpnext.journal_entry, {
 			dialog.hide();
 			frappe.call({
 				method: "erpnext.accounts.doctype.journal_entry.mapper.make_inter_company_journal_entry",
+				type: "GET",
 				args: {
 					name: frm.doc.name,
 					voucher_type: frm.doc.voucher_type,
@@ -418,6 +426,7 @@ Object.assign(erpnext.journal_entry, {
 	get_outstanding(frm, reference_type, reference_name, child) {
 		return frappe.call({
 			method: "erpnext.accounts.doctype.journal_entry.journal_entry.get_outstanding",
+			type: "GET",
 			args: {
 				doctype: reference_type,
 				docname: reference_name,
@@ -447,6 +456,7 @@ Object.assign(erpnext.journal_entry, {
 		const { account_currency, exchange_rate } = row;
 		return frappe.call({
 			method: "erpnext.accounts.doctype.journal_entry.journal_entry.get_account_details_and_party_type",
+			type: "GET",
 			args: {
 				account: row.account,
 				date: frm.doc.posting_date,
@@ -662,6 +672,7 @@ Object.assign(erpnext.journal_entry, {
 		} else if (!row.exchange_rate || row.exchange_rate == 1 || row.account_type == "Bank") {
 			frappe.call({
 				method: "erpnext.accounts.doctype.journal_entry.journal_entry.get_exchange_rate",
+				type: "GET",
 				args: {
 					posting_date: frm.doc.posting_date,
 					account: row.account,
