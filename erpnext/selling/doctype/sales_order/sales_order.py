@@ -23,6 +23,7 @@ from erpnext.accounts.doctype.sales_invoice.sales_invoice import (
 from erpnext.accounts.utils import pre_submit_validation
 from erpnext.controllers.selling_controller import SellingController
 from erpnext.manufacturing.doctype.blanket_order.blanket_order import (
+	clear_unticked_blanket_orders,
 	validate_against_blanket_order,
 )
 from erpnext.selling.doctype.customer.customer import (
@@ -36,6 +37,9 @@ from erpnext.selling.doctype.sales_order.services.subcontracting import Subcontr
 from erpnext.stock.doctype.packed_item.packed_item import make_packing_list
 from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import has_reserved_stock
 from erpnext.stock.get_item_details import get_default_bom
+from erpnext.subcontracting.doctype.subcontracting_bom.subcontracting_bom import (
+	sync_service_and_finished_good_qty,
+)
 
 form_grid_templates = {"items": "templates/form_grid/item_grid.html"}
 
@@ -215,6 +219,9 @@ class SalesOrder(SellingController):
 				"target_field": "ordered_qty",
 				"target_ref_field": "stock_qty",
 				"source_field": "stock_qty",
+				# a quotation is a price offer, so the customer may order more than quoted
+				"validate_overflow": False,
+				"warn_on_overflow": True,
 			}
 		]
 
@@ -266,8 +273,10 @@ class SalesOrder(SellingController):
 		)
 
 	def before_validate(self):
+		sync_service_and_finished_good_qty(self)
 		self.set_has_unit_price_items()
 		self.flags.allow_zero_qty = self.has_unit_price_items
+		clear_unticked_blanket_orders(self)
 
 	def validate(self):
 		super().validate()
@@ -282,6 +291,8 @@ class SalesOrder(SellingController):
 		self.validate_drop_ship()
 		SalesOrderStockReservation(self).validate_reserved_stock()
 		validate_against_blanket_order(self)
+		if self.docstatus.is_draft():
+			self.warn_about_overflow()
 		validate_inter_company_party(
 			self.doctype, self.customer, self.company, self.inter_company_order_reference
 		)

@@ -508,6 +508,22 @@ doc_events = {
 	"Integration Request": {
 		"validate": "erpnext.accounts.doctype.payment_request.payment_request.validate_payment"
 	},
+	# after the controller's validate and the doctype's own validate hooks above, so the terms see the values they set
+	(
+		"Quotation",
+		"Sales Order",
+		"Delivery Note",
+		"Sales Invoice",
+		"POS Invoice",
+		"Supplier Quotation",
+		"Purchase Order",
+		"Purchase Receipt",
+		"Purchase Invoice",
+		"Material Request",
+		"Request for Quotation",
+	): {
+		"validate": "erpnext.setup.doctype.terms_and_conditions.terms_and_conditions.set_terms",
+	},
 }
 
 # function should expect the variable and doc as arguments
@@ -518,18 +534,13 @@ naming_series_variables = {
 }
 
 auto_cancel_exempted_doctypes = [
-	# On cancel event Payment Entry will be exempted and all linked submittable doctype will get cancelled.
-	# to maintain data integrity we exempted payment entry. it will un-link when sales invoice get cancelled.
-	# if payment entry not in auto cancel exempted doctypes it will cancel payment entry.
 	"Payment Entry",
-	# Reverse ledger entries are created instead to ensure ledger immutability.
 	"GL Entry",
 	"Stock Ledger Entry",
 	"Payment Ledger Entry",
 	"Advance Payment Ledger Entry",
-	# May be linked to Period Closing Voucher, but cancelled with custom logic in PCV.
-	# This is better to avoid stale docs when cancelling PCV from backend.
 	"Account Closing Balance",
+	"Asset Depreciation Schedule",
 ]
 
 scheduler_events = {
@@ -630,6 +641,9 @@ advance_payment_receivable_doctypes = ["Sales Order"]
 advance_payment_payable_doctypes = ["Purchase Order"]
 
 invoice_doctypes = ["Sales Invoice", "Purchase Invoice"]
+
+# Default accounts of a Company. Other apps add their own purposes the same way.
+company_default_accounts = ["erpnext.accounts.default_accounts.get_erpnext_purposes"]
 
 bank_reconciliation_doctypes = [
 	"Payment Entry",

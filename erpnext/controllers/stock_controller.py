@@ -33,7 +33,6 @@ from erpnext.exceptions import (
 	QualityInspectionRejectedError,
 	QualityInspectionRequiredError,
 )
-from erpnext.projects.doctype.project.project import update_consumed_material_cost
 from erpnext.setup.doctype.brand.brand import get_brand_defaults
 from erpnext.setup.doctype.item_group.item_group import get_item_group_defaults
 from erpnext.stock import get_warehouse_account, get_warehouse_account_map
@@ -467,25 +466,24 @@ class StockController(AccountsController):
 			self.make_gl_entries()
 
 	def validate_warehouse(self):
-		from erpnext.stock.utils import validate_disabled_warehouse, validate_warehouse_company
-
-		warehouses = list(set(d.warehouse for d in self.get("items") if getattr(d, "warehouse", None)))
-
-		target_warehouses = list(
-			set([d.target_warehouse for d in self.get("items") if getattr(d, "target_warehouse", None)])
+		from erpnext.stock.utils import (
+			is_group_warehouse,
+			validate_disabled_warehouse,
+			validate_warehouse_company,
 		)
 
-		warehouses.extend(target_warehouses)
-
-		from_warehouse = list(
-			set([d.from_warehouse for d in self.get("items") if getattr(d, "from_warehouse", None)])
-		)
-
-		warehouses.extend(from_warehouse)
+		rows = self.get("items") + (self.get("packed_items") or [])
+		warehouses = {
+			row.get(fieldname)
+			for row in rows
+			for fieldname in ("warehouse", "target_warehouse", "from_warehouse")
+			if row.get(fieldname)
+		}
 
 		for w in warehouses:
 			validate_disabled_warehouse(w)
 			validate_warehouse_company(w, self.company)
+			is_group_warehouse(w)
 
 	def update_billing_percentage(self, update_modified=True):
 		args = {
@@ -508,17 +506,30 @@ class StockController(AccountsController):
 		self._update_percent_field(args, update_modified)
 
 	def get_delivery_note_billing_percentage(self):
+		from erpnext.stock.doctype.delivery_note.services.billing_status import get_returned_qty_in_row_uom
+
 		invoiced_qty_map = self.get_invoiced_qty_map()
 
 		# Read fresh values; billed_amt is set on the rows just before this runs.
 		items = frappe.get_all(
 			"Delivery Note Item",
 			filters={"parent": self.name, "parenttype": "Delivery Note"},
-			fields=["name", "qty", "returned_qty", "rate", "amount", "billed_amt", "closed"],
+			fields=[
+				"name",
+				"qty",
+				"returned_qty",
+				"conversion_factor",
+				"rate",
+				"amount",
+				"billed_amt",
+				"closed",
+			],
 		)
 		# A written off row leaves the basis. Once every row is written off there is
 		# nothing left to measure against, so fall back to the whole table.
 		items = [item for item in items if not item.closed] or items
+		for item in items:
+			item.returned_qty = get_returned_qty_in_row_uom(item)
 
 		# A zero-amount Delivery Note has no amount to bill against, so bill it by qty.
 		if not any(flt(item.amount) for item in items):
@@ -638,6 +649,8 @@ class StockController(AccountsController):
 		return StockLedgerService(self).repost_future_sle_and_gle(force, via_landed_cost_voucher)
 
 	def update_project_consumed_material_cost(self):
+		from erpnext.projects.doctype.project.project import update_consumed_material_cost
+
 		projects = {self.get("project"), *(d.get("project") for d in self.get("items"))}
 		update_consumed_material_cost(projects - {None, ""})
 
@@ -1279,13 +1292,8 @@ def future_sle_exists(args, sl_entries=None, for_update=False):
 		.groupby(sle.item_code, sle.warehouse)
 	)
 
-	# A plain read uses the transaction's snapshot, which can predate a later-posted SLE that a
-	# concurrent submit committed meanwhile; this voucher would then skip the repost it needs.
-	# A locking read sees the latest committed rows and waits on uncommitted ones. Only the final
-	# repost decision asks for it: by then this voucher already holds these ranges, whereas an
-	# upfront lock over every item-warehouse pair deadlocks with concurrent submits.
 	if for_update and frappe.db.db_type == "mariadb":
-		query = query.for_update()
+		query = query.force_index("item_code_warehouse_posting_datetime_creation_index").for_update()
 
 	data = query.run(as_dict=1)
 
