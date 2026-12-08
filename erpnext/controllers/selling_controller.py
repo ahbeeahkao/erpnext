@@ -757,6 +757,10 @@ class SellingController(StockController):
 				# set incoming rate as zero for stand-lone credit note with expired batch
 				d.incoming_rate = 0
 
+			elif is_standalone and d.get("allow_zero_valuation_rate") and not d.incoming_rate:
+				# stand-alone credit note received at zero value on purpose
+				d.incoming_rate = 0
+
 			elif not self.get("return_against") or (
 				get_valuation_method(d.item_code, self.company) == "Moving Average"
 				and self.get("is_return")
@@ -774,7 +778,7 @@ class SellingController(StockController):
 
 				if (
 					not d.incoming_rate
-					or (self.is_new() and not is_standalone)
+					or ((self.is_new() or self.docstatus == 1) and not is_standalone)
 					or self.is_internal_transfer()
 					or (
 						get_valuation_method(d.item_code, self.company) == "Moving Average"

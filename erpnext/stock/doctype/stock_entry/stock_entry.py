@@ -1036,7 +1036,9 @@ class StockEntry(StockController, SubcontractingInwardController):
 				"voucher_type": self.doctype,
 				"voucher_no": self.name,
 				"company": self.company,
-				"allow_zero_valuation": item.allow_zero_valuation_rate,
+				# a mapped row is rated before validate flags it as customer provided
+				"allow_zero_valuation": item.allow_zero_valuation_rate
+				or frappe.get_cached_value("Item", item.item_code, "is_customer_provided_item"),
 				"serial_and_batch_bundle": item.serial_and_batch_bundle,
 				"voucher_detail_no": item.name,
 				"batch_no": item.batch_no,
@@ -2245,12 +2247,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 			validate_job_card_submitted_for_manufacture(job_card)
 
 		precision = frappe.get_precision("Stock Entry Detail", "qty")
-		pending_qty = flt(
-			flt(job_card.get_qty_to_produce())
-			- flt(job_card.manufactured_qty)
-			- flt(job_card.get_consumed_process_loss()),
-			precision,
-		)
+		pending_qty = flt(job_card.qty_left_to_manufacture, precision)
 		finished_qty = flt(sum(flt(d.transfer_qty) for d in self.items if d.is_finished_item), precision)
 		entry_qty = flt(finished_qty + flt(self.process_loss_qty), precision)
 
@@ -2273,7 +2270,7 @@ class StockEntry(StockController, SubcontractingInwardController):
 		belongs to one, else the cumulative operation loss on the work order."""
 		if self.job_card:
 			job_card = frappe.get_doc("Job Card", self.job_card)
-			return max(flt(job_card.process_loss_qty) - flt(job_card.get_consumed_process_loss()), 0)
+			return job_card.unbooked_process_loss_qty
 
 		if self.work_order:
 			work_order = self.pro_doc

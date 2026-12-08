@@ -108,6 +108,10 @@ after_install = "erpnext.setup.install.after_install"
 
 after_app_install = "erpnext.setup.install.after_app_install"
 after_app_uninstall = "erpnext.setup.install.after_app_uninstall"
+
+# tests still use emails as user IDs
+email_as_user_id_in_tests = True
+
 after_migrate = "erpnext.setup.doctype.territory.territory.restrict_customer_territory_permissions"
 
 before_migrate = "erpnext.setup.utils.validate_payments_compatibility"
@@ -448,7 +452,10 @@ doc_events = {
 	"User": {
 		"after_insert": "frappe.contacts.doctype.contact.contact.update_contact",
 		"validate": "erpnext.setup.doctype.employee.employee.validate_employee_role",
-		"on_update": "erpnext.portal.utils.set_default_role",
+		"on_update": [
+			"erpnext.portal.utils.set_default_role",
+			"erpnext.setup.doctype.employee.employee.update_preferred_email",
+		],
 	},
 	"Communication": {
 		"on_update": [
@@ -547,10 +554,6 @@ scheduler_events = {
 		"0/15 * * * *": [
 			"erpnext.manufacturing.doctype.bom_update_log.bom_update_log.resume_bom_cost_update_jobs",
 			"erpnext.stock.doctype.repost_item_valuation.repost_item_valuation.run_parallel_reposting",
-		],
-		# Hourly but offset by 30 minutes
-		"30 * * * *": [
-			"erpnext.accounts.doctype.gl_entry.gl_entry.rename_gle_sle_docs",
 		],
 		# Daily but offset by 45 minutes
 		"45 0 * * *": [],

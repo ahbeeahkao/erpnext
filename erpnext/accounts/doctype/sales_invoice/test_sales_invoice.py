@@ -5577,8 +5577,6 @@ class TestSalesInvoice(ERPNextTestSuite):
 	)
 	@ERPNextTestSuite.change_settings("Selling Settings", {"allow_negative_rates_for_items": 1})
 	def test_return_rate_correction_through_set_value_is_not_blocked(self):
-		from frappe.client import set_value
-
 		from erpnext.accounts.doctype.sales_invoice.mapper import make_sales_return
 		from erpnext.selling.doctype.sales_order.mapper import make_sales_invoice as make_si_from_so
 		from erpnext.selling.doctype.sales_order.test_sales_order import make_sales_order
@@ -5600,7 +5598,7 @@ class TestSalesInvoice(ERPNextTestSuite):
 		frappe.db.set_single_value("Accounts Settings", "role_allowed_to_over_bill", None)
 
 		# correcting the rate through the api saves the row before its amount is recomputed
-		set_value("Sales Invoice Item", return_si.items[0].name, "rate", 150)
+		frappe.set_value("Sales Invoice Item", return_si.items[0].name, "rate", 150)
 		return_si.reload()
 		self.assertEqual(return_si.items[0].rate, 150)
 		self.assertEqual(return_si.items[0].amount, -150)
@@ -6891,6 +6889,39 @@ class TestSalesInvoice(ERPNextTestSuite):
 		self.assertEqual(stock_ledger_entry.valuation_rate, 0.0)
 		self.assertEqual(stock_ledger_entry.qty, 2.0)
 		self.assertEqual(stock_ledger_entry.stock_value_difference, 0.0)
+
+	def test_stand_alone_credit_note_zero_valuation_with_stock(self):
+		item_code = make_item_for_si("_Test Item for Zero Valued Return", {"is_stock_item": 1}).name
+		make_stock_entry(
+			item_code=item_code,
+			target="_Test Warehouse - _TC",
+			qty=10,
+			basic_rate=100,
+			posting_date=add_days(nowdate(), -2),
+		)
+
+		si = create_sales_invoice(
+			item=item_code,
+			qty=-2,
+			rate=300,
+			is_return=1,
+			update_stock=1,
+			allow_zero_valuation_rate=1,
+		)
+
+		self.assertEqual(si.items[0].incoming_rate, 0.0)
+		stock_value_difference = frappe.db.get_value(
+			"Stock Ledger Entry",
+			{"voucher_no": si.name, "item_code": item_code},
+			"stock_value_difference",
+		)
+		self.assertEqual(stock_value_difference, 0.0)
+
+	def test_return_keeps_allow_zero_valuation_rate(self):
+		from erpnext.accounts.doctype.sales_invoice.mapper import make_sales_return
+
+		si = create_sales_invoice(allow_zero_valuation_rate=1)
+		self.assertEqual(make_sales_return(si.name).items[0].allow_zero_valuation_rate, 1)
 
 	def test_stand_alone_credit_note_for_sold_out_batch_uses_batch_rate(self):
 		item_code = "_Test Item for Credit Note Sold Out Batch"

@@ -888,17 +888,10 @@ frappe.ui.form.on("Work Order Operation", {
 	workstation: function (frm, cdt, cdn) {
 		var d = locals[cdt][cdn];
 		if (d.workstation) {
-			frappe.call({
-				method: "frappe.client.get",
-				args: {
-					doctype: "Workstation",
-					name: d.workstation,
-				},
-				callback: function (data) {
-					frappe.model.set_value(d.doctype, d.name, "hour_rate", data.message.hour_rate);
-					erpnext.work_order.calculate_cost(frm.doc);
-					erpnext.work_order.calculate_total_cost(frm);
-				},
+			return frappe.db.get_doc("Workstation", d.workstation).then((doc) => {
+				frappe.model.set_value(d.doctype, d.name, "hour_rate", doc.hour_rate);
+				erpnext.work_order.calculate_cost(frm.doc);
+				erpnext.work_order.calculate_total_cost(frm);
 			});
 		}
 	},
@@ -1292,7 +1285,8 @@ erpnext.work_order = {
 					if (se_name) {
 						const source_qty = await frappe.xcall(
 							"erpnext.manufacturing.doctype.work_order.work_order.get_disassembly_available_qty",
-							{ stock_entry_name: se_name }
+							{ stock_entry_name: se_name },
+							"GET"
 						);
 						qty = Math.min(max_qty, source_qty);
 					}

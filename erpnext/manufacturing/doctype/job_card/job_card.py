@@ -1660,12 +1660,23 @@ class JobCard(Document):
 		return flt(result[0][0]) if result and result[0][0] else 0
 
 	def has_short_transferred_material(self):
+		"""A material moved below both the card's share and its rows' editable Required Qty."""
+		precision = self.precision("transferred_qty", "items")
+		short_rows = {}
+		for row in self.items:
+			is_short = flt(row.transferred_qty, precision) < flt(row.required_qty, precision)
+			short_rows[row.item_code] = short_rows.get(row.item_code) or is_short
+
+		return any(short_rows.get(item_code, True) for item_code in self.get_items_short_of_share())
+
+	def get_items_short_of_share(self):
+		"""Materials of the card's operation moved below the card's share of the Work Order."""
 		if not (self.work_order and flt(self.for_quantity)):
-			return False
+			return set()
 
 		wo_qty = self.get_work_order_qty_details().operation_qty
 		if not wo_qty:
-			return False
+			return set()
 
 		wo_items = frappe.get_all(
 			"Work Order Item",
@@ -1682,13 +1693,14 @@ class JobCard(Document):
 		)
 		other_job_cards_qty = self.get_other_job_cards_qty()
 		precision = self.precision("transferred_qty", "items")
+		short_items = set()
 		for row in wo_items:
 			if not self.is_own_material(row):
 				continue
 			expected = self.get_required_qty(row, wo_qty, other_job_cards_qty)
 			if flt(transferred.get(row.item_code), precision) < flt(expected, precision):
-				return True
-		return False
+				short_items.add(row.item_code)
+		return short_items
 
 	def is_own_material(self, row):
 		if row.operation_row_id and self.operation_row_id:
@@ -2504,14 +2516,25 @@ class JobCard(Document):
 		)
 		return query.run()[0][0] or 0
 
+	@property
+	def qty_left_to_manufacture(self):
+		return (
+			flt(self.get_qty_to_produce())
+			- flt(self.manufactured_qty)
+			- flt(self.get_consumed_process_loss())
+		)
+
+	@property
+	def unbooked_process_loss_qty(self):
+		return max(flt(self.process_loss_qty) - flt(self.get_consumed_process_loss()), 0)
+
 	def build_manufacture_stock_entry(self):
 		from erpnext.stock.doctype.stock_entry_type.stock_entry_type import ManufactureEntry
 
-		consumed_process_loss = self.get_consumed_process_loss()
 		return ManufactureEntry(
 			{
-				"for_quantity": self.get_qty_to_produce() - self.manufactured_qty - consumed_process_loss,
-				"process_loss_qty": max(self.process_loss_qty - consumed_process_loss, 0),
+				"for_quantity": self.qty_left_to_manufacture,
+				"process_loss_qty": self.unbooked_process_loss_qty,
 				"job_card": self.name,
 				"skip_material_transfer": self.skip_material_transfer,
 				"backflush_from_wip_warehouse": self.backflush_from_wip_warehouse,
