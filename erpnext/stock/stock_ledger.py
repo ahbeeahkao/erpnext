@@ -31,6 +31,7 @@ from frappe.utils import (
 import erpnext
 from erpnext.stock.doctype.bin.bin import update_bin_columns, update_qty_from_sle
 from erpnext.stock.doctype.inventory_dimension.inventory_dimension import get_inventory_dimensions
+from erpnext.stock.doctype.serial_and_batch_bundle.services.valuation import save_entry_rates
 from erpnext.stock.doctype.stock_entry.services.carried_cost import CarriedCost, get_carrying_entries
 from erpnext.stock.utils import (
 	_get_stock_balance,
@@ -2004,6 +2005,11 @@ class update_entries_after:
 			return True
 
 	def get_dynamic_incoming_outgoing_rate(self, sle):
+		if sle.voucher_type == "Stock Entry" and flt(sle.actual_qty) < 0:
+			# the ledger values it; a stored rate is left over from an old Recalculate Valuation Rate repost
+			sle.outgoing_rate = 0.0
+			return
+
 		# Get updated incoming/outgoing rate from transaction
 		if (
 			sle.recalculate_rate
@@ -2065,9 +2071,11 @@ class update_entries_after:
 
 	def update_bundle_rate(self, bundle, rate):
 		"""Write the rate onto the bundle, so later withdrawals of its serials and batches take the same value."""
-		for entry in bundle.entries:
-			if entry.incoming_rate != rate:
-				entry.db_set({"incoming_rate": rate, "stock_value_difference": flt(entry.qty) * rate})
+		changed = [entry for entry in bundle.entries if entry.incoming_rate != rate]
+		for entry in changed:
+			entry.incoming_rate, entry.stock_value_difference = rate, flt(entry.qty) * rate
+
+		save_entry_rates(changed)
 
 		bundle.calculate_qty_and_amount(save=True)
 

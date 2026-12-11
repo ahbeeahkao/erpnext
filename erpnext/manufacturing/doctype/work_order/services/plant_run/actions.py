@@ -7,7 +7,11 @@ from frappe.utils import flt, now_datetime
 from erpnext.manufacturing.doctype.job_card.job_card import OverlapError
 from erpnext.manufacturing.doctype.job_card.mapper import make_stock_entry as make_transfer_entry
 from erpnext.manufacturing.doctype.work_order.mapper import create_job_card
-from erpnext.manufacturing.doctype.work_order.services.plant_run.flow import EPSILON, PlantFlow
+from erpnext.manufacturing.doctype.work_order.services.plant_run.flow import (
+	EPSILON,
+	PlantFlow,
+	takes_from_source,
+)
 from erpnext.manufacturing.doctype.work_order.services.plant_run.lot import Lot
 from erpnext.manufacturing.doctype.work_order.services.plant_run.picks import (
 	PickedSerialBatch,
@@ -40,7 +44,7 @@ class PlantRun:
 	def get_job_card(self, name):
 		job_card = frappe.get_doc("Job Card", name)
 		if job_card.work_order != self.work_order.name or job_card.docstatus != 0:
-			frappe.throw(_("Job Card {0} is not an open stage of this Work Order").format(name))
+			frappe.throw(_("Job Card {0} is not an open operation of this Work Order").format(name))
 		return job_card
 
 	def get_running_job_cards(self):
@@ -67,7 +71,7 @@ class PlantRun:
 		names = [job_card] if job_card else [card.name for card in self.get_startable_cards(flow)]
 		for card in map(self.get_job_card, names):
 			if not flow.can_start(card.operation_row_id):
-				frappe.throw(_("{0} waits for the stages before it").format(card.operation))
+				frappe.throw(_("{0} waits for the operations before it").format(card.operation))
 			self.validate_machine_is_free(card)
 			self.start_job_card(card)
 
@@ -98,7 +102,7 @@ class PlantRun:
 	def pause(self):
 		running = [job_card for job_card in self.get_running_job_cards() if not job_card.is_paused]
 		if not running:
-			frappe.throw(_("No stage is running"))
+			frappe.throw(_("No operation is running"))
 		for job_card in running:
 			job_card.pause_job(end_time=now_datetime())
 
@@ -167,7 +171,7 @@ class PlantRun:
 	def get_pick_options(self, job_card, row_name):
 		row = next((row for row in self.get_job_card(job_card).items if row.name == row_name), None)
 		if not row:
-			frappe.throw(_("This stage does not consume that material"))
+			frappe.throw(_("This operation does not consume that material"))
 		return get_pick_options(row.item_code, row.source_warehouse)
 
 	def produce(
@@ -177,7 +181,7 @@ class PlantRun:
 		if job_card.is_paused:
 			frappe.throw(_("Resume the Work Order before you record the output"))
 		if needs_consumption(job_card):
-			frappe.throw(_("Consume the materials of this stage first"))
+			frappe.throw(_("Consume the materials of this operation first"))
 		if not job_card.items:
 			job_card.db_set("for_quantity", Lot(self.get_flow(), job_card, {}).for_quantity)
 
@@ -231,18 +235,19 @@ class PlantRun:
 	def make_pending_lot(self, job_card, pending_qty):
 		job_card.reload()
 		leftover = {
-			row.item_code: flt(row.transferred_qty) - flt(row.consumed_qty)
+			row.item_code: qty
 			for row in job_card.items
-			if flt(row.transferred_qty) - flt(row.consumed_qty) > EPSILON
+			if (qty := get_unconsumed_qty(job_card, row)) > EPSILON
 		}
+		from_source = takes_from_source(job_card)
 		operation = self.work_order.operations[job_card.operation_row_id - 1]
 		lot = create_job_card(
 			self.work_order,
 			frappe._dict(
 				operation.as_dict(),
 				job_card_qty=pending_qty,
-				skip_material_transfer=bool(leftover),
-				backflush_from_wip_warehouse=bool(leftover),
+				skip_material_transfer=from_source or bool(leftover),
+				backflush_from_wip_warehouse=bool(leftover) and not from_source,
 			),
 			auto_create=True,
 		)
@@ -283,7 +288,7 @@ class PlantRun:
 
 		if busy := self.get_busy_job_cards(job_card):
 			frappe.throw(
-				_("{0} is busy with {1}. Start this stage when it is free.").format(
+				_("{0} is busy with {1}. Start this operation when it is free.").format(
 					frappe.bold(job_card.workstation), ", ".join(busy)
 				),
 				MachineBusyError,
@@ -302,6 +307,11 @@ class PlantRun:
 			pluck="name",
 		)
 		return busy if len(busy) >= job_card.get_production_capacity() else []
+
+
+def get_unconsumed_qty(job_card, row):
+	held_qty = row.required_qty if job_card.skip_material_transfer else row.transferred_qty
+	return flt(held_qty) - flt(row.consumed_qty)
 
 
 def needs_consumption(job_card):

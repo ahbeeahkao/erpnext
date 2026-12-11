@@ -28,6 +28,7 @@ from erpnext.accounts.doctype.repost_accounting_ledger.repost_accounting_ledger 
 )
 from erpnext.accounts.doctype.tax_withholding_entry.tax_withholding_entry import SalesTaxWithholding
 from erpnext.accounts.party import get_due_date, get_party_account
+from erpnext.accounts.services.taxes import validate_account_is_not_party_account
 from erpnext.accounts.utils import (
 	pre_submit_validation,
 	refresh_subscription_status,
@@ -52,6 +53,7 @@ from .services.loyalty import LoyaltyService
 from .services.pos import (
 	PartialPaymentValidationError,
 	POSService,
+	check_mode_of_payment_permission,
 	get_all_mode_of_payments,
 	get_mode_of_payment_info,
 	get_mode_of_payments_info,
@@ -314,6 +316,7 @@ class SalesInvoice(SellingController):
 			self.is_consolidated = 0
 
 		self.validate_auto_set_posting_time()
+		self.unlink_rate_adjustment_from_orders()
 		super().validate()
 
 		self.is_subcontracted()
@@ -441,6 +444,7 @@ class SalesInvoice(SellingController):
 	def validate_income_account(self):
 		for item in self.get("items"):
 			validate_account_head(item.idx, item.income_account, self.company, _("Income"))
+			validate_account_is_not_party_account(item.idx, item.income_account, _("Income"))
 
 	def before_save(self):
 		POSService(self).update_paid_amount()
@@ -884,6 +888,16 @@ class SalesInvoice(SellingController):
 				[["Sales Order", "sales_order", "so_detail"], ["Delivery Note", "delivery_note", "dn_detail"]]
 			)
 
+	def unlink_rate_adjustment_from_orders(self):
+		"""A rate adjustment re-prices billed rows, so it must not bill their orders or delivery notes again."""
+		if not self.is_debit_note or self.is_return:
+			return
+
+		self.set_po_nos(for_validate=True)
+		self.has_subcontracted = 0
+		for d in self.items:
+			d.sales_order = d.so_detail = d.delivery_note = d.dn_detail = d.scio_detail = None
+
 	def validate_closed_delivery_notes(self):
 		delivery_notes = {d.delivery_note for d in self.items if d.delivery_note}
 		if self.is_return or not delivery_notes:
@@ -959,25 +973,26 @@ class SalesInvoice(SellingController):
 				if frappe.get_value("Customer", self.customer, value[0]):
 					continue
 
-				# service rows flagged skip_delivery never reach a Delivery Note, so don't demand one
-				skip_delivery_rows = self.get_skip_delivery_rows() if key == "Delivery Note" else set()
+				no_dn_rows = self.get_rows_without_delivery_note() if key == "Delivery Note" else set()
 
 				for d in self.get("items"):
-					if d.so_detail in skip_delivery_rows:
+					if d.so_detail in no_dn_rows:
 						continue
 					if d.item_code and not d.get(key.lower().replace(" ", "_")) and not self.get(value[1]):
 						msgprint(
 							_("{0} is mandatory for Item {1}").format(key, d.item_code), raise_exception=1
 						)
 
-	def get_skip_delivery_rows(self):
+	def get_rows_without_delivery_note(self):
+		"""Sales Order rows that never reach a Delivery Note: skip_delivery and drop-ship rows."""
 		so_details = [d.so_detail for d in self.get("items") if d.so_detail]
 		if not so_details:
 			return set()
 		return set(
 			frappe.get_all(
 				"Sales Order Item",
-				filters={"name": ("in", so_details), "skip_delivery": 1},
+				filters={"name": ("in", so_details)},
+				or_filters={"skip_delivery": 1, "delivered_by_supplier": 1},
 				pluck="name",
 			)
 		)
@@ -1307,8 +1322,12 @@ class SalesInvoice(SellingController):
 			self.repost_accounting_entries()
 
 	def counts_coupon_use(self):
-		# Returns and POS consolidation do not redeem the coupon again.
-		if self.is_return or (self.doctype == "Sales Invoice" and self.is_consolidated):
+		# Returns, rate adjustments and POS consolidation do not redeem the coupon again.
+		if (
+			self.is_return
+			or self.get("is_debit_note")
+			or (self.doctype == "Sales Invoice" and self.is_consolidated)
+		):
 			return False
 
 		if not self.items or any(
@@ -1374,8 +1393,10 @@ def make_regional_gl_entries(gl_entries, doc):
 @frappe.whitelist()
 def get_bank_cash_account(mode_of_payment: str, company: str) -> dict:
 	frappe.has_permission("Company", "select", company, throw=True)
-	frappe.has_permission("Mode of Payment", "select", mode_of_payment, throw=True)
-	return _get_bank_cash_account(mode_of_payment, company)
+	check_mode_of_payment_permission(mode_of_payment)
+	result = _get_bank_cash_account(mode_of_payment, company)
+	frappe.has_permission("Account", "select", result["account"], throw=True)
+	return result
 
 
 @frappe.whitelist()

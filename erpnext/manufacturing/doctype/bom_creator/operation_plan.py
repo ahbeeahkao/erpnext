@@ -22,7 +22,7 @@ class OperationPlan(BOMPlan):
 		for row in design.materials:
 			self.materials[cint(row.bom_node_id)].append(row)
 
-		self.formula = ProcessFormula(design) if design.track_semi_finished_goods else None
+		self.formula = ProcessFormula(design) if design.is_process_manufacturing else None
 
 	@property
 	def bom_node_ids(self) -> list[int]:
@@ -162,6 +162,26 @@ class OperationPlan(BOMPlan):
 				break
 
 		return problems
+
+	def validate_semi_finished_goods_are_used(self):
+		if not self.produces_item_at_each_operation:
+			return
+
+		used = {self.get_material_item(row) for row in self.design.materials if row.operation_id}
+		used.update(row.source.output_item for row in self.formula.get_stage_inputs())
+		problems = []
+		for operations in self.operations.values():
+			for row in operations[:-1]:
+				item_code = self.get_output_item(row, False)
+				if item_code and item_code not in used:
+					problems.append(
+						_(
+							"The operation {0} makes {1}, but no later operation uses it. Add {1} as a material to at least one operation after {0}, or clear its Semi-finished Good."
+						).format(bold(row.operation), bold(item_code))
+					)
+
+		if problems:
+			frappe.throw(problems, as_list=True)
 
 	def get_operation_problems(self, name: str, index: int, row, is_last: bool) -> list[str]:
 		step = _("{0} step {1} ({2})").format(name, index, row.operation)

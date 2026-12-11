@@ -101,8 +101,9 @@ def get_depreciable_assets_data(date):
 		.where(a.calculate_depreciation == 1)
 		.where(a.docstatus == 1)
 		.where(ads.docstatus == 1)
-		# an asset under maintenance keeps depreciating
-		.where(a.status.isin(["Submitted", "Partially Depreciated", "In Maintenance"]))
+		# an asset under maintenance keeps depreciating, and the status follows only the default
+		# finance book, so a fully depreciated asset can still have other books left to post
+		.where(a.status.isin(["Submitted", "Partially Depreciated", "Fully Depreciated", "In Maintenance"]))
 		.where(ds.journal_entry.isnull())
 		.where(ds.schedule_date <= date)
 		# a.name/a.creation are constant per ads.name; include them so postgres accepts the
@@ -183,7 +184,7 @@ def make_depreciation_entry(
 	depr_schedule_doc = frappe.get_doc("Asset Depreciation Schedule", depr_schedule_name)
 	frappe.has_permission("Asset Depreciation Schedule", "write", depr_schedule_doc, throw=True)
 	frappe.has_permission("Asset", "write", depr_schedule_doc.asset, throw=True)
-	frappe.has_permission("Journal Entry", throw=True)
+	frappe.has_permission("Journal Entry", "submit", throw=True)
 
 	return _make_depreciation_entry(depr_schedule_name, date, accounting_dimensions=accounting_dimensions)
 

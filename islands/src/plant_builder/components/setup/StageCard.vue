@@ -1,6 +1,6 @@
 <script setup>
 import { computed, inject, ref } from "vue";
-import { Button, FormControl, Select, Tooltip } from "frappe-ui";
+import { Button, Select, TextInput, Tooltip } from "frappe-ui";
 import DeskControl from "../DeskControl.vue";
 import StageMaterials from "./StageMaterials.vue";
 import { __ } from "../../lib/api";
@@ -65,7 +65,7 @@ const runsWith = computed(() => {
 });
 const runsWithOptions = computed(() => [
 	...stageOptions.value.map((option) => ({ label: option.label, value: String(option.stageNo) })),
-	...(runsWith.value ? [{ label: __("No other stage"), value: "" }] : []),
+	...(runsWith.value ? [{ label: __("No other operation"), value: "" }] : []),
 ]);
 const finishedGood = computed(() => props.data.item || {});
 const setRunsWithStage = (value) => setRunsWith(props.doc, props.index, value ? Number(value) - 1 : null);
@@ -106,7 +106,7 @@ const setRunsWithStage = (value) => setRunsWith(props.doc, props.index, value ? 
 					@click="move(1)"
 				/>
 			</Tooltip>
-			<Tooltip v-if="!readOnly" :text="__('Remove Stage')">
+			<Tooltip v-if="!readOnly" :text="__('Remove Operation')">
 				<Button
 					variant="ghost"
 					size="sm"
@@ -133,11 +133,11 @@ const setRunsWithStage = (value) => setRunsWith(props.doc, props.index, value ? 
 						:options="runsWithOptions"
 						variant="outline"
 						:label="__('Runs With')"
-						:placeholder="__('No other stage')"
+						:placeholder="__('No other operation')"
 						:disabled="readOnly || !stageOptions.length"
 						@update:model-value="setRunsWithStage"
 					/>
-					<FormControl
+					<TextInput
 						v-model="stage.time_in_mins"
 						type="number"
 						variant="outline"
@@ -162,7 +162,7 @@ const setRunsWithStage = (value) => setRunsWith(props.doc, props.index, value ? 
 							output ? __('Makes {0} {1} for each batch', [fmt(output), outputUom || '']) : ''
 						"
 					/>
-					<FormControl
+					<TextInput
 						v-model="stage.yield_percentage"
 						type="number"
 						variant="outline"
@@ -172,7 +172,7 @@ const setRunsWithStage = (value) => setRunsWith(props.doc, props.index, value ? 
 				</div>
 			</template>
 			<div v-else class="space-y-2">
-				<FormControl
+				<TextInput
 					v-model="stage.time_in_mins"
 					type="number"
 					variant="outline"
