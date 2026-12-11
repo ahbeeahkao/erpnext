@@ -388,11 +388,20 @@ class PurchaseOrder(BuyingController):
 				)
 
 	def get_schedule_dates(self):
-		for d in self.get("items"):
-			if d.material_request_item and not d.schedule_date:
-				d.schedule_date = frappe.db.get_value(
-					"Material Request Item", d.material_request_item, "schedule_date"
-				)
+		rows = [d for d in self.get("items") if d.material_request_item and not d.schedule_date]
+		if not rows:
+			return
+
+		schedule_dates = dict(
+			frappe.get_all(
+				"Material Request Item",
+				filters={"name": ["in", [d.material_request_item for d in rows]]},
+				fields=["name", "schedule_date"],
+				as_list=True,
+			)
+		)
+		for d in rows:
+			d.schedule_date = schedule_dates.get(d.material_request_item)
 
 	@frappe.whitelist()
 	def get_last_purchase_rate(self):
@@ -678,7 +687,6 @@ def get_list_context(context=None):
 			"show_search": True,
 			"no_breadcrumbs": True,
 			"title": _("Purchase Orders"),
-			"list_template": "templates/includes/list/list.html",
 		}
 	)
 	return list_context

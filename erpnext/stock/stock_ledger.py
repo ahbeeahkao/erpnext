@@ -1913,6 +1913,7 @@ class update_entries_after:
 		tot_amt = 0.0
 		total_qty = 0.0
 		avg_rate = 0.0
+		entry_updates = {}
 
 		for d in sabb_data:
 			incoming_rate = get_incoming_rate_for_serial_and_batch(sle.item_code, d, sn_obj, self.company)
@@ -1933,12 +1934,9 @@ class update_entries_after:
 			if d.stock_queue:
 				values_to_update["stock_queue"] = d.stock_queue
 
-			frappe.db.set_value(
-				"Serial and Batch Entry",
-				d.name,
-				values_to_update,
-				update_modified=False,
-			)
+			entry_updates[d.name] = values_to_update
+
+		frappe.db.bulk_update("Serial and Batch Entry", entry_updates, update_modified=False)
 
 		if total_qty:
 			avg_rate = tot_amt / total_qty
@@ -3185,38 +3183,43 @@ def get_valuation_rate(
 		and raise_error_if_no_rate
 		and cint(erpnext.is_perpetual_inventory_enabled(company))
 	):
-		form_link = get_link_to_form("Item", item_code)
+		throw_valuation_rate_missing(item_code, voucher_type, voucher_no, fallbacks)
 
-		message = _(
-			"Valuation Rate for the Item {0}, is required to do accounting entries for {1} {2}."
-		).format(form_link, voucher_type, voucher_no)
-		message += "<br><br>" + _("Here are the options to proceed:")
-		solutions = (
-			"<li>"
-			+ _(
-				"If the item is transacting as a Zero Valuation Rate item in this entry, please enable 'Allow Zero Valuation Rate' in the {0} Item table."
-			).format(voucher_type)
-			+ "</li>"
-		)
-		solutions += (
-			"<li>"
-			+ _("If not, you can Cancel / Submit this entry")
-			+ " {} ".format(frappe.bold(_("after")))
-			+ _("performing either one below:")
-			+ "</li>"
-		)
-		sub_solutions = "<ul><li>" + _("Create an incoming stock transaction for the Item.") + "</li>"
-		if fallbacks:
-			sub_solutions += "<li>" + _("Mention Valuation Rate in the Item master.") + "</li></ul>"
-		else:
-			sub_solutions += (
-				"<li>"
-				+ _("Enter the Incoming Rate (Costing) in the {0} Item table.").format(voucher_type)
-				+ "</li></ul>"
-			)
-		msg = message + solutions + sub_solutions + "</li>"
 
-		frappe.throw(msg=msg, title=_("Valuation Rate Missing"))
+def throw_valuation_rate_missing(item_code, voucher_type, voucher_no, fallbacks=True):
+	"""Tell the user how to give the item a valuation rate."""
+	form_link = get_link_to_form("Item", item_code)
+
+	message = _("Valuation Rate for the Item {0}, is required to do accounting entries for {1} {2}.").format(
+		form_link, voucher_type, voucher_no
+	)
+	message += "<br><br>" + _("Here are the options to proceed:")
+	solutions = (
+		"<li>"
+		+ _(
+			"If the item is transacting as a Zero Valuation Rate item in this entry, please enable 'Allow Zero Valuation Rate' in the {0} Item table."
+		).format(voucher_type)
+		+ "</li>"
+	)
+	solutions += (
+		"<li>"
+		+ _("If not, you can Cancel / Submit this entry")
+		+ " {} ".format(frappe.bold(_("after")))
+		+ _("performing either one below:")
+		+ "</li>"
+	)
+	sub_solutions = "<ul><li>" + _("Create an incoming stock transaction for the Item.") + "</li>"
+	if fallbacks:
+		sub_solutions += "<li>" + _("Mention Valuation Rate in the Item master.") + "</li></ul>"
+	else:
+		sub_solutions += (
+			"<li>"
+			+ _("Enter the Incoming Rate (Costing) in the {0} Item table.").format(voucher_type)
+			+ "</li></ul>"
+		)
+	msg = message + solutions + sub_solutions + "</li>"
+
+	frappe.throw(msg=msg, title=_("Valuation Rate Missing"))
 
 
 def get_buying_price_per_stock_uom(item_code, currency):
